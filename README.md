@@ -2,7 +2,7 @@
 
 An MCP server that lets AI agents search payments, explain failures and issue safe refunds against a Postgres payments backend.
 
-> Work in progress. Days 1 and 2 of 7: database, seed data and the service layer with tests. MCP tools arrive on Day 3.
+> Work in progress. Days 1 to 3 of 7: database, service layer and the MCP server over stdio. Remote HTTP with OAuth arrives on Day 4.
 
 ## Quick start
 
@@ -12,8 +12,54 @@ npm install
 npm run db:up        # Postgres 16 in Docker
 npm run db:migrate   # create tables
 npm run seed         # ~500 fake payments over the last 30 days
-npm test             # service tests against the payops_test database
+npm test             # service and MCP tests against the payops_test database
+npm run build        # compile the server to dist/
 ```
+
+## Connect it to Claude
+
+The server speaks MCP over stdio, so the client starts it as a child process. Run `npm run build` first, and use the full path to this folder.
+
+**Claude Code:**
+
+```bash
+claude mcp add payops -e DATABASE_URL=postgres://payops:payops@localhost:5432/payops -- node /full/path/to/payops-mcp/dist/mcp/stdio.js
+```
+
+**Claude Desktop** (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "payops": {
+      "command": "node",
+      "args": ["/full/path/to/payops-mcp/dist/mcp/stdio.js"],
+      "env": { "DATABASE_URL": "postgres://payops:payops@localhost:5432/payops" }
+    }
+  }
+}
+```
+
+**MCP Inspector:** `npm run inspect` opens the Inspector in your browser with the server attached.
+
+Then try: _"A customer on order ORD-4812 says they were charged twice. Check, and refund the duplicate."_
+
+## What the agent can use
+
+| Name                             | Kind     | Does                                                                                    | Changes data |
+| -------------------------------- | -------- | --------------------------------------------------------------------------------------- | ------------ |
+| `search_payments`                | Tool     | Filter payments; cursor pages of up to 50                                               | No           |
+| `get_payment`                    | Tool     | One payment with refunds, timeline and refundable amount                                | No           |
+| `create_refund`                  | Tool     | Full or partial refund with an idempotency key; marked destructive so clients ask first | Yes          |
+| `get_settlement_report`          | Tool     | Reconcile one merchant-day and name the likely missing payment                          | No           |
+| `list_merchants`                 | Tool     | Merchant ids, fees and refund windows                                                   | No           |
+| `payops://merchants/{id}`        | Resource | Merchant profile and refund policy                                                      | No           |
+| `payops://docs/payment-statuses` | Resource | What each status and failure code means                                                 | No           |
+| `investigate_failed_payment`     | Prompt   | Walks the agent through a failed payment, without refunding                             | No           |
+
+Every tool has a zod input and output schema, so clients get typed `structuredContent`, and amounts come with a formatted copy (`₹12,499.00`). Business errors come back as tool errors the model can act on (`REFUND_NOT_ALLOWED: Only ₹700.00 of this payment can still be refunded.`); unexpected errors are logged to stderr and the model gets a generic message, so stack traces and SQL never leak.
+
+Over stdio there is no OAuth: the MCP spec says stdio servers take credentials from the environment, and the person who started the client is the caller (`PAYOPS_ACTOR`, default `local-stdio`, is recorded on refunds).
 
 The seed prints three planted cases the demo uses: a duplicate card charge (order `ORD-4812`), a UPI payment that expired and was retried (`ORD-5120`), and a settlement file that is missing one payment.
 

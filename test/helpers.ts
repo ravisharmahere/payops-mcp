@@ -1,4 +1,7 @@
-import 'dotenv/config';
+import { config } from 'dotenv';
+
+// quiet: dotenv otherwise prints to stdout, which would corrupt the MCP stdio stream.
+config({ quiet: true });
 import { sql } from 'drizzle-orm';
 import { createDb } from '../src/db/create.js';
 import { merchants, payments, settlements, type NewPayment } from '../src/db/schema.js';

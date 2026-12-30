@@ -1,4 +1,7 @@
-import 'dotenv/config';
+import { config } from 'dotenv';
+
+// quiet: dotenv otherwise prints to stdout, which would corrupt the MCP stdio stream.
+config({ quiet: true });
 import { defineConfig } from 'drizzle-kit';
 
 export default defineConfig({
