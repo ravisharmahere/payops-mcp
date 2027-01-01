@@ -16,5 +16,19 @@ services:
       timeout: 3s
       retries: 20
 
+  # Local authorization server. The realm file creates two machine clients:
+  # payops-agent (read, and refund when it asks for payments:write) and payops-readonly.
+  # Its secrets are dev-only values; never reuse them anywhere real.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ['start-dev', '--import-realm', '--http-port=8080']
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    ports:
+      - '8080:8080'
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+
 volumes:
   pgdata:

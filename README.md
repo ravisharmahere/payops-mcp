@@ -2,14 +2,14 @@
 
 An MCP server that lets AI agents search payments, explain failures and issue safe refunds against a Postgres payments backend.
 
-> Work in progress. Days 1 to 3 of 7: database, service layer and the MCP server over stdio. Remote HTTP with OAuth arrives on Day 4.
+> Work in progress. Days 1 to 4 of 7: database, service layer, the MCP server over stdio, and remote HTTP with OAuth. Rate limits and audit logging arrive on Day 5.
 
 ## Quick start
 
 ```bash
 cp .env.example .env
 npm install
-npm run db:up        # Postgres 16 in Docker
+npm run db:up        # Postgres 16 in Docker (docker compose up -d keycloak adds auth)
 npm run db:migrate   # create tables
 npm run seed         # ~500 fake payments over the last 30 days
 npm test             # service and MCP tests against the payops_test database
@@ -43,6 +43,37 @@ claude mcp add payops -e DATABASE_URL=postgres://payops:payops@localhost:5432/pa
 **MCP Inspector:** `npm run inspect` opens the Inspector in your browser with the server attached.
 
 Then try: _"A customer on order ORD-4812 says they were charged twice. Check, and refund the duplicate."_
+
+## Remote access over HTTP (OAuth)
+
+The same server runs over Streamable HTTP for agents that aren't on your machine. It is an OAuth 2.1 _resource server_: Keycloak issues the tokens, and this server only checks them.
+
+```bash
+docker compose up -d keycloak   # local authorization server with a ready-made realm
+npm run http                    # MCP at http://localhost:3000/mcp
+npm run http:demo               # get a token and call the tools as a remote agent
+npm run http:demo -- readonly   # same with a read-only client: the refund is refused
+```
+
+How a request is checked:
+
+1. No token, or a bad one: `401` with a `WWW-Authenticate` header pointing at `/.well-known/oauth-protected-resource/mcp`, where clients learn which authorization server to use and which scopes exist (RFC 9728).
+2. The token's signature is checked against Keycloak's public keys (JWKS), with its issuer and expiry.
+3. Its audience must be this server's URL (`http://localhost:3000/mcp`). A token Keycloak issued for another API is refused, and the caller's token is never forwarded anywhere.
+4. It needs `payments:read` for anything, and `create_refund` also needs `payments:write`: a read-only token gets `403 insufficient_scope` before the tool runs.
+5. The refund records who asked for it (`oauth:<user or service account>`).
+
+The server is stateless, as the 2026-07-28 MCP spec intends: no sessions, so any instance behind a load balancer can serve any request.
+
+The Keycloak realm (`keycloak/payops-realm.json`) creates two machine clients, `payops-agent` (read, plus `payments:write` when it asks) and `payops-readonly`, and adds the audience to their tokens. Their secrets are dev-only values. To get a token by hand:
+
+```bash
+curl -s http://localhost:8080/realms/payops/protocol/openid-connect/token \
+  -d grant_type=client_credentials -d client_id=payops-agent -d client_secret=dev-agent-secret \
+  -d scope="payments:read payments:write"
+```
+
+Not done yet: interactive browser login for MCP clients such as Claude, which needs client registration the clients and Keycloak agree on.
 
 ## What the agent can use
 

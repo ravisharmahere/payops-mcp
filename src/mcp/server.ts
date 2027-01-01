@@ -1,4 +1,9 @@
-import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
+import {
+  McpServer,
+  requireScopes,
+  ResourceTemplate,
+  type AuthInfo,
+} from '@modelcontextprotocol/server';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../db/create.js';
@@ -21,10 +26,16 @@ import { PAYMENT_STATUS_GUIDE } from './docs.js';
 
 export type ServerDeps = {
   db: Db;
-  /** Who is calling. Over stdio this is the local user; over HTTP (Day 4) the token subject. */
-  actor: string;
+  /**
+   * Who is calling, recorded on refunds. Over stdio a fixed name for the local user; over
+   * HTTP a function that reads the verified token.
+   */
+  actor: string | ((authInfo: AuthInfo | undefined) => string);
   version?: string;
 };
+
+/** OAuth scopes this server understands. Over stdio there is no token, so no scope check. */
+export const SCOPES = { read: 'payments:read', write: 'payments:write' } as const;
 
 // ---------- output shapes the agent sees ----------
 // Dates go out as ISO strings, and every amount comes with a formatted copy so the model
@@ -157,7 +168,10 @@ async function run<T extends Record<string, unknown>>(tool: string, body: () => 
 }
 
 // ---------- the server ----------
-export function buildServer({ db, actor, version = '0.3.0' }: ServerDeps): McpServer {
+export function buildServer({ db, actor, version = '0.4.0' }: ServerDeps): McpServer {
+  const actorFor = (authInfo: AuthInfo | undefined) =>
+    typeof actor === 'string' ? actor : actor(authInfo);
+
   const server = new McpServer(
     { name: 'payops-mcp', version },
     {
@@ -258,10 +272,12 @@ export function buildServer({ db, actor, version = '0.3.0' }: ServerDeps): McpSe
         idempotentHint: true,
         openWorldHint: false,
       },
+      // Over HTTP a token without payments:write gets 403 insufficient_scope before this runs.
+      scopeChallenge: requireScopes(SCOPES.write),
     },
-    (args) =>
+    (args, ctx) =>
       run('create_refund', async () => {
-        const r = await createRefund(db, args, { requestedBy: actor });
+        const r = await createRefund(db, args, { requestedBy: actorFor(ctx.http?.authInfo) });
         const amount = formatInr(r.refund.amountMinor);
         return {
           refund: {
